@@ -1,14 +1,16 @@
 package com.example.a4;
 
 import android.content.Context;
-import android.content.IntentFilter;
 import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.TextView;
 
+import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -18,7 +20,8 @@ public class MainActivity extends AppCompatActivity {
     private Button btnCheck;
     private TextView txtStatus;
 
-    private NetworkReceiver receiver;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -29,30 +32,20 @@ public class MainActivity extends AppCompatActivity {
         btnCheck = findViewById(R.id.btnCheck);
         txtStatus = findViewById(R.id.txtStatus);
 
-        // استفاده از کلاس آنونیموس به جای Lambda
-        receiver = new NetworkReceiver(new NetworkReceiver.NetworkListener() {
-            @Override
-            public void onNetworkChange(boolean isConnected) {
-                if (!chkDialog.isChecked()) {
-                    txtStatus.setText(isConnected ? "اینترنت وصل است" : "اینترنت قطع است");
-                }
-            }
-        });
+        connectivityManager =
+                (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
 
         btnCheck.setOnClickListener(v -> {
             if (chkDialog.isChecked()) {
                 showNetworkDialog();
             }
         });
+
+        startRealtimeNetworkMonitor();
     }
 
     private void showNetworkDialog() {
-        ConnectivityManager cm =
-                (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-
-        NetworkInfo networkInfo = cm.getActiveNetworkInfo();
-        boolean isConnected = networkInfo != null && networkInfo.isConnected();
-
+        boolean isConnected = isInternetConnected();
         new AlertDialog.Builder(this)
                 .setTitle("وضعیت اینترنت")
                 .setMessage(isConnected ? "اینترنت وصل است" : "اینترنت قطع است")
@@ -60,15 +53,52 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        registerReceiver(receiver, new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
+    private boolean isInternetConnected() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Network network = connectivityManager.getActiveNetwork();
+            if (network == null) return false;
+            NetworkCapabilities caps =
+                    connectivityManager.getNetworkCapabilities(network);
+            return caps != null &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        }
+        return false;
+    }
+
+    private void startRealtimeNetworkMonitor() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+
+                @Override
+                public void onAvailable(Network network) {
+                    runOnUiThread(() -> {
+                        if (!chkDialog.isChecked()) {
+                            txtStatus.setText("اینترنت وصل است");
+                        }
+                    });
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    runOnUiThread(() -> {
+                        if (!chkDialog.isChecked()) {
+                            txtStatus.setText("اینترنت قطع است");
+                        }
+                    });
+                }
+            };
+
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
+        }
     }
 
     @Override
-    protected void onPause() {
-        super.onPause();
-        unregisterReceiver(receiver);
+    protected void onDestroy() {
+        super.onDestroy();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP &&
+                networkCallback != null) {
+            connectivityManager.unregisterNetworkCallback(networkCallback);
+        }
     }
 }
